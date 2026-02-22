@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "taskmanager",
+    "name": "AufgabenBoard",
     "slug": "taskmanager",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/Icono.png",
     "scheme": "taskmanager",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
