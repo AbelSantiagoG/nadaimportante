@@ -22,8 +22,8 @@ export default function SignInScreen() {
     const insets = useSafeAreaInsets();
     const router = useRouter();
     
-    const nextLang = (lng: string) => (lng === 'de' ? 'en' : lng === 'en' ? 'es' : 'de');
-    const langFlag: Record<string, string> = { de: '🇩🇪', en: '🇺🇸', es: '🇨🇴' };
+    const nextLang = (lng: string) => (lng === 'de' ? 'en' : 'de');
+    const langFlag: Record<string, string> = { de: '🇩🇪', en: '🇺🇸' };
 
     const onToggleLang = () => {
         i18n.changeLanguage(nextLang(i18n.language));

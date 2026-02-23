@@ -43,7 +43,7 @@ export default function AdminUsersScreen() {
       fullName.trim().length >= 2 &&
       email.trim().includes('@') &&
       password.length >= 6 &&
-      (roleKey === 'admin' || roleKey === 'manager' || roleKey === 'worker')
+      (roleKey === 'manager' || roleKey === 'worker')
     );
   }, [fullName, email, password, roleKey]);
 
@@ -93,12 +93,13 @@ export default function AdminUsersScreen() {
     setCreating(true);
     try {
       // Usar el cliente Supabase: envía la sesión actual (JWT) automáticamente y evita problemas de token
+      const roleToCreate = roleKey === 'admin' ? 'worker' : roleKey;
       const { data, error } = await supabase.functions.invoke('admin-create-user', {
         body: {
           email: email.trim().toLowerCase(),
           password,
           full_name: fullName.trim(),
-          role_key: roleKey,
+          role_key: roleToCreate,
         },
       });
 
@@ -287,7 +288,6 @@ export default function AdminUsersScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <RoleChip label={t('users.roleWorker')} active={roleKey === 'worker'} onPress={() => setRoleKey('worker')} />
                 <RoleChip label={t('users.roleManager')} active={roleKey === 'manager'} onPress={() => setRoleKey('manager')} />
-                <RoleChip label={t('users.roleAdmin')} active={roleKey === 'admin'} onPress={() => setRoleKey('admin')} />
               </View>
 
               <Pressable

@@ -17,8 +17,8 @@ export default function TabsLayout() {
   const { loading: roleLoading, isAdmin, isManager, isWorker, error } = useMyRole();
   const canSeeAllTabs = isAdmin || isManager;
 
-  const nextLang = (lng: string) => (lng === 'de' ? 'en' : lng === 'en' ? 'es' : 'de');
-  const langFlag: Record<string, string> = { de: '🇩🇪', en: '🇺🇸', es: '🇨🇴' };
+  const nextLang = (lng: string) => (lng === 'de' ? 'en' : 'de');
+  const langFlag: Record<string, string> = { de: '🇩🇪', en: '🇺🇸' };
 
   const bottomPad = Math.max(insets.bottom, 10);
 

@@ -28,7 +28,6 @@ type ChecklistItem = { id: string; text: string; completed: boolean };
 type PendingPhoto = { uri: string };
 type PendingFile = { uri: string; name?: string; mimeType?: string };
 
-const STATUS_OPTIONS: TaskStatus[] = ['pending', 'in_progress', 'completed', 'approved', 'rejected'];
 const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 
 function toISODateOnly(d: Date) {
@@ -86,7 +85,7 @@ export function CreateTaskSheet({
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const [pickerOpen, setPickerOpen] = useState<'category' | 'assignee' | 'recurrence' | 'department' | 'status' | null>(null);
+  const [pickerOpen, setPickerOpen] = useState<'category' | 'assignee' | 'recurrence' | 'department' | null>(null);
   const [addModalOpen, setAddModalOpen] = useState<'category' | 'department' | null>(null);
   const [newName, setNewName] = useState('');
 
@@ -428,21 +427,6 @@ export function CreateTaskSheet({
         </Modal>
       );
     }
-    if (pickerOpen === 'status') {
-      return (
-        <Modal visible transparent animationType="fade">
-          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }} onPress={() => setPickerOpen(null)}>
-            <View style={{ backgroundColor: T.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16 }}>
-              {STATUS_OPTIONS.map((s) => (
-                <Pressable key={s} onPress={() => { setStatus(s); setPickerOpen(null); }} style={{ paddingVertical: 12 }}>
-                  <Text style={{ color: T.foreground, fontWeight: status === s ? '700' : '400' }}>{t(`task.status.${s}`)}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </Pressable>
-        </Modal>
-      );
-    }
     return null;
   };
 
@@ -547,30 +531,15 @@ export function CreateTaskSheet({
               <Text style={labelStyle}>{t('createTask.description')}</Text>
               <TextInput placeholder={t('createTask.descriptionPlaceholder')} placeholderTextColor={T.mutedFg} value={description} onChangeText={setDescription} multiline numberOfLines={4} style={{ ...inputStyle, minHeight: 100, textAlignVertical: 'top' }} />
             </View>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={labelStyle}>{t('createTask.plannedHours')}</Text>
-                <TextInput value={plannedHours} onChangeText={setPlannedHours} placeholder="0" placeholderTextColor={T.mutedFg} keyboardType="decimal-pad" style={inputStyle} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={labelStyle}>{t('createTask.status')}</Text>
-                <Pressable onPress={() => setPickerOpen('status')} style={{ ...inputStyle, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={{ color: T.foreground }}>{t(`task.status.${status}`)}</Text>
-                  <Feather name="chevron-down" size={18} color={T.mutedFg} />
-                </Pressable>
-              </View>
+            <View style={{ marginBottom: 14 }}>
+              <Text style={labelStyle}>{t('createTask.plannedHours')}</Text>
+              <TextInput value={plannedHours} onChangeText={setPlannedHours} placeholder="0" placeholderTextColor={T.mutedFg} keyboardType="decimal-pad" style={inputStyle} />
             </View>
           </View>
 
           {/* CHECKLISTE */}
           <View style={{ backgroundColor: T.card, borderRadius: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: T.border, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <Text style={sectionHeader}>{t('createTask.checklist')}</Text>
-              <Pressable onPress={addChecklistItem} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Feather name="plus" size={16} color={T.primary} />
-                <Text style={{ color: T.primary, fontWeight: '600', fontSize: 14 }}>{t('createTask.addChecklistItem')}</Text>
-              </Pressable>
-            </View>
+            <Text style={{ ...sectionHeader, marginBottom: 14 }}>{t('createTask.checklist')}</Text>
             {checklist.length === 0 ? (
               <Text style={{ fontSize: 14, color: T.mutedFg, fontStyle: 'italic', marginBottom: 12 }}>{t('createTask.noChecklistItems')}</Text>
             ) : (

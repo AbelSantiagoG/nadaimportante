@@ -31,7 +31,7 @@ export function TaskList({
     const [filterModalOpen, setFilterModalOpen] = useState(false);
 
     const insets = useSafeAreaInsets();
-    const fabBottom = 76 + Math.max(insets.bottom, 10);
+    const fabBottom = 30 + Math.max(insets.bottom, 0);
 
     const filteredTasks = useMemo(() => {
         let result = tasks;
@@ -78,18 +78,6 @@ export function TaskList({
             return d >= today && d <= weekFromNow && !['completed', 'approved'].includes(task.statusKey);
             });
             break;
-        case 'pending':
-            result = result.filter((task) => task.statusKey === 'pending');
-            break;
-        case 'in_progress':
-            result = result.filter((task) => task.statusKey === 'in_progress');
-            break;
-        case 'completed':
-            result = result.filter((task) => task.statusKey === 'completed');
-            break;
-        case 'rejected':
-            result = result.filter((task) => task.statusKey === 'rejected');
-            break;
         }
 
         return result;
@@ -99,10 +87,6 @@ export function TaskList({
         { key: 'overdue', label: t('filters.overdue') },
         { key: 'today', label: t('filters.today') },
         { key: 'week', label: t('filters.week') },
-        { key: 'pending', label: t('task.status.pending') },
-        { key: 'in_progress', label: t('task.status.in_progress') },
-        { key: 'completed', label: t('task.status.completed') },
-        { key: 'rejected', label: t('task.status.rejected') },
     ];
 
     const uniqueProjects = useMemo(() => {
@@ -306,14 +290,9 @@ return (
                 backgroundColor: T.primary,
                 alignItems: 'center',
                 justifyContent: 'center',
-                shadowColor: '#000',
-                shadowOpacity: 0.2,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 6 },
-                elevation: 6,
                 }}
             >
-                <Feather name="plus" size={26} color={T.primaryFg} />
+                <Feather name="plus" size={24} color={T.primaryFg} />
             </Pressable>
         )}
         </View>

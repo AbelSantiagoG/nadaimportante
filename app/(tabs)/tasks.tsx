@@ -38,7 +38,7 @@ function plannedHoursFromMinutes(minutes: number) {
 
 export default function TasksScreen() {
   const { t } = useTranslation();
-  const { isAdmin, isManager } = useMyRole();
+  const { isAdmin, isManager, isWorker } = useMyRole();
   const [loading, setLoading] = useState(true);
   const [tasks, setTasks] = useState<UiTask[]>([]);
   const [selected, setSelected] = useState<UiTask | null>(null);
@@ -46,7 +46,7 @@ export default function TasksScreen() {
   const [createOpen, setCreateOpen] = useState(false);
 
   const takeTask = useCallback(async (taskId: string) => {
-    const { error } = await supabase.from('tasks').update({ status: 'in_progress' }).eq('id', taskId);
+    const { error } = await supabase.rpc('take_task', { p_task_id: taskId });
     if (error) {
       Alert.alert('', error.message || 'Error al tomar la tarea');
       console.log('take error', error);
@@ -55,11 +55,10 @@ export default function TasksScreen() {
   }, []);
 
   const completeTask = useCallback(async (taskId: string, actualMinutes?: number) => {
-    const updateData: { status: string; actual_minutes?: number } = { status: 'completed' };
-    if (actualMinutes !== undefined) {
-      updateData.actual_minutes = actualMinutes;
-    }
-    const { error } = await supabase.from('tasks').update(updateData).eq('id', taskId);
+    const { error } = await supabase.rpc('complete_task_worker', {
+      p_task_id: taskId,
+      p_actual_minutes: actualMinutes !== undefined ? actualMinutes : null,
+    });
     if (error) {
       Alert.alert('', error.message || 'Error al completar la tarea');
       console.log('complete error', error);
@@ -95,7 +94,7 @@ export default function TasksScreen() {
     return error;
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<UiTask[]> => {
     setLoading(true);
 
     const { data, error } = await supabase
@@ -108,7 +107,7 @@ export default function TasksScreen() {
       setLoading(false);
       console.log('load tasks error', error);
       setTasks([]);
-      return;
+      return [];
     }
 
     const rows = (data ?? []) as DbTaskRow[];
@@ -141,6 +140,7 @@ export default function TasksScreen() {
 
     setTasks(mapped);
     setLoading(false);
+    return mapped;
   }, [t]);
 
   useEffect(() => {
@@ -197,8 +197,10 @@ export default function TasksScreen() {
         onComplete={async (task, actualMinutes) => {
           const err = await completeTask(task.id, actualMinutes);
           if (!err) {
-            load();
-            setOpen(false);
+            const list = await load();
+            const updated = list.find((t) => t.id === task.id) ?? null;
+            setSelected(updated);
+            if (!isWorker) setOpen(false);
           }
         }}
         onApprove={async (task) => {

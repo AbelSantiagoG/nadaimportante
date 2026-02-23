@@ -23,8 +23,11 @@ export default function DueScreen() {
   const [selected, setSelected] = useState<UiTask | null>(null);
   const [open, setOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    if (role.loading) return;
+  const load = useCallback(async (): Promise<UiTask[]> => {
+    if (role.loading) {
+      setLoading(false);
+      return [];
+    }
 
     setLoading(true);
 
@@ -53,7 +56,7 @@ export default function DueScreen() {
       setLoading(false);
       console.log('load tasks error', error);
       setTasks([]);
-      return;
+      return [];
     }
 
     const rows = (data ?? []) as any[];
@@ -94,6 +97,7 @@ export default function DueScreen() {
 
     setTasks(mapped);
     setLoading(false);
+    return mapped;
   }, [t, role.loading, role.isWorker]);
 
   useEffect(() => {
@@ -107,7 +111,7 @@ export default function DueScreen() {
   );
 
   const takeTask = async (taskId: string) => {
-    const { error } = await supabase.from('tasks').update({ status: 'in_progress' }).eq('id', taskId);
+    const { error } = await supabase.rpc('take_task', { p_task_id: taskId });
     if (error) {
       Alert.alert('', error.message || 'Error al tomar la tarea');
       console.log('take error', error);
@@ -116,11 +120,10 @@ export default function DueScreen() {
   };
 
   const completeTask = async (taskId: string, actualMinutes?: number) => {
-    const updateData: { status: string; actual_minutes?: number } = { status: 'completed' };
-    if (actualMinutes !== undefined) {
-      updateData.actual_minutes = actualMinutes;
-    }
-    const { error } = await supabase.from('tasks').update(updateData).eq('id', taskId);
+    const { error } = await supabase.rpc('complete_task_worker', {
+      p_task_id: taskId,
+      p_actual_minutes: actualMinutes !== undefined ? actualMinutes : null,
+    });
     if (error) {
       Alert.alert('', error.message || 'Error al completar la tarea');
       console.log('complete error', error);
@@ -189,8 +192,10 @@ export default function DueScreen() {
         onComplete={async (task, actualMinutes) => {
           const err = await completeTask(task.id, actualMinutes);
           if (!err) {
-            await load();
-            setOpen(false);
+            const list = await load();
+            const updated = list.find((t) => t.id === task.id) ?? null;
+            setSelected(updated);
+            if (!role.isWorker) setOpen(false);
           }
         }}
         onApprove={async (task) => {

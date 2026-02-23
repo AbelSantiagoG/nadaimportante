@@ -11,6 +11,7 @@ import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { UiTask } from './TaskItem';
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -33,7 +34,7 @@ function formatDateLong(iso: string | null | undefined, locale: string) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  const map: Record<string, string> = { de: 'de-DE', en: 'en-US', es: 'es-ES' };
+  const map: Record<string, string> = { de: 'de-DE', en: 'en-US' };
   return d.toLocaleDateString(map[locale] ?? 'de-DE', {
     weekday: 'short',
     day: '2-digit',
@@ -79,21 +80,27 @@ export function TaskDetailSheet({
   mode?: 'action' | 'readonly';
 }) {
   const { t, i18n } = useTranslation();
+  const insets = useSafeAreaInsets();
   const isOpen = visible && !!task;
 
   const { isAdmin, isManager, isWorker } = useMyRole();
   const canReview = isAdmin || isManager;
   const allowActions = mode === 'action';
 
+  const [showEvidenceAfterComplete, setShowEvidenceAfterComplete] = useState(false);
+  const [userWantsToUploadEvidence, setUserWantsToUploadEvidence] = useState(false);
+
   // Worker actions
   const canTake = allowActions && !!task && isWorker && canWorkerTakeTask(task);
   const canCompleteTask = allowActions && !!task && isWorker && canWorkerCompleteTask(task);
   const canRetry = allowActions && !!task && isWorker && task.statusKey === 'rejected';
-  const canUploadEvidence =
+  const showEvidencePrompt =
     allowActions &&
     !!task &&
     isWorker &&
-    (task.statusKey === 'pending' || task.statusKey === 'in_progress' || task.statusKey === 'rejected');
+    task.statusKey === 'completed' &&
+    showEvidenceAfterComplete;
+  const canUploadEvidence = showEvidencePrompt && userWantsToUploadEvidence;
 
   // Admin/Manager actions
   const canApproveReject = allowActions && !!task && canReview && canReviewTask(task);
@@ -180,6 +187,15 @@ export function TaskDetailSheet({
     Promise.all([loadEvidence(task.id, task.startedAt), loadChecklistAndTime(task.id)]).then(() => setLoadingExtra(false));
   }, [task?.id, task?.startedAt, visible, loadEvidence, loadChecklistAndTime]);
 
+  // Reset scroll y estado de evidencia al abrir el detalle
+  useEffect(() => {
+    if (visible && task) {
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+      setShowEvidenceAfterComplete(false);
+      setUserWantsToUploadEvidence(false);
+    }
+  }, [visible, task?.id]);
+
   const uploadEvidenceFile = async (uri: string, fileName: string | undefined, mimeType: string | undefined) => {
     if (!task) return;
     const ext = (fileName?.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
@@ -199,6 +215,7 @@ export function TaskDetailSheet({
     }
     // Recargar evidencias después de subir
     await loadEvidence(task.id, task.startedAt);
+    setShowEvidenceAfterComplete(false);
   };
 
   const handleUploadEvidence = async () => {
@@ -252,6 +269,7 @@ export function TaskDetailSheet({
       Alert.alert('', t('createTask.error'));
       return;
     }
+    setShowEvidenceAfterComplete(true);
     onComplete(task, mins);
   };
 
@@ -286,28 +304,29 @@ export function TaskDetailSheet({
   if (!task) return null;
 
   return (
-    <Modal visible={isOpen} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' }} onPress={onClose}>
-        <Pressable onPress={() => {}} style={{ backgroundColor: T.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, height: '88%', maxHeight: '90%' }}>
-          <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24 }}>
-            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: T.border, marginBottom: 12 }} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <Text style={{ fontSize: 20, fontWeight: '800', color: T.foreground, flex: 1 }} numberOfLines={2}>
-                {task.title}
-              </Text>
-              <Pressable onPress={onClose} style={{ padding: 6 }}>
-                <Feather name="x" size={24} color={T.mutedFg} />
-              </Pressable>
-            </View>
+    <Modal visible={isOpen} animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: T.background, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+        <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24 }}>
+          <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: T.border, marginBottom: 12 }} />
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: T.foreground, flex: 1 }} numberOfLines={2}>
+              {task.title}
+            </Text>
+            <Pressable onPress={onClose} style={{ padding: 6 }}>
+              <Feather name="x" size={24} color={T.mutedFg} />
+            </Pressable>
+          </View>
 
-            <ScrollView
-              ref={scrollRef}
-              style={{ flex: 1, minHeight: 0 }}
-              contentContainerStyle={{ paddingBottom: 32 }}
-              showsVerticalScrollIndicator={true}
-              bounces={true}
-              alwaysBounceVertical={true}
-            >
+          <ScrollView
+            ref={scrollRef}
+            style={{ flex: 1, minHeight: 0 }}
+            contentContainerStyle={{ paddingBottom: 32 }}
+            showsVerticalScrollIndicator={true}
+            bounces={true}
+            alwaysBounceVertical={true}
+            nestedScrollEnabled={true}
+            keyboardShouldPersistTaps="handled"
+          >
               {/* GRUNDDATEN */}
               <View style={{ marginTop: 16 }}>
                 <Text style={sectionHeader}>{t('createTask.grunddaten')}</Text>
@@ -392,7 +411,7 @@ export function TaskDetailSheet({
                 ) : (
                   <View style={{ gap: 8 }}>
                     {checklist.map((item) => {
-                      const canToggle = allowActions && isWorker && (task.statusKey === 'pending' || task.statusKey === 'in_progress' || task.statusKey === 'rejected');
+                      const canToggle = allowActions && isWorker && !!task.startedAt && (task.statusKey === 'in_progress' || task.statusKey === 'rejected');
                       return (
                         <Pressable
                           key={item.id}
@@ -430,59 +449,55 @@ export function TaskDetailSheet({
 
               {/* ANHÄNGE */}
               <View style={{ marginTop: 18 }}>
-                {/* Mostrar adjuntos del admin cuando está pendiente */}
-                {(task.statusKey === 'pending' || !task.startedAt) && (
+                {/* Mostrar adjuntos del admin siempre que existan (visible para todos: admin, manager, worker) */}
+                {adminEvidences.length > 0 && (
                   <>
-                    <Text style={sectionHeader}>{t('taskDetail.evidence')} (Admin)</Text>
-                    {adminEvidences.length === 0 ? (
-                      <Text style={{ fontSize: 14, color: T.mutedFg }}>{t('taskDetail.noEvidence')}</Text>
-                    ) : (
-                      <View style={{ gap: 8 }}>
-                        {adminEvidences.map((ev) => {
-                          const isImage = isImagePath(ev.file_path);
-                          const imageUrl = evidenceSignedUrls[ev.id];
-                          const imageFailed = evidenceImageFailed[ev.id];
-                          const showImageThumb = isImage && imageUrl && !imageFailed;
-                          if (isImage) {
-                            return (
-                              <Pressable key={ev.id} onPress={() => openEvidence(ev)} style={{ alignSelf: 'flex-start' }}>
-                                {showImageThumb ? (
-                                  <Image
-                                    source={{ uri: imageUrl }}
-                                    style={{ width: 100, height: 100, borderRadius: 10, backgroundColor: T.muted }}
-                                    resizeMode="cover"
-                                    onError={() => setEvidenceImageFailed((prev) => ({ ...prev, [ev.id]: true }))}
-                                  />
-                                ) : (
-                                  <View style={{ width: 100, height: 100, borderRadius: 10, backgroundColor: T.muted, alignItems: 'center', justifyContent: 'center' }}>
-                                    <Feather name="image" size={32} color={T.mutedFg} />
-                                    <Text style={{ fontSize: 11, color: T.mutedFg, marginTop: 4 }}>{t('taskDetail.viewImage')}</Text>
-                                  </View>
-                                )}
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                  <Feather name="image" size={14} color={T.primary} />
-                                  <Text style={{ fontSize: 12, color: T.primary, fontWeight: '600' }} numberOfLines={1}>{ev.file_path.split('/').pop()}</Text>
-                                </View>
-                              </Pressable>
-                            );
-                          }
+                    <View style={{ marginBottom: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: T.primary + '18', borderRadius: 10, borderLeftWidth: 4, borderLeftColor: T.primary }}>
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: T.primary, letterSpacing: 0.5 }}>{t('taskDetail.evidence')} (Admin)</Text>
+                    </View>
+                    <View style={{ gap: 8 }}>
+                      {adminEvidences.map((ev) => {
+                        const isImage = isImagePath(ev.file_path);
+                        const imageUrl = evidenceSignedUrls[ev.id];
+                        const imageFailed = evidenceImageFailed[ev.id];
+                        const showImageThumb = isImage && imageUrl && !imageFailed;
+                        if (isImage) {
                           return (
-                            <Pressable key={ev.id} onPress={() => openEvidence(ev)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: T.muted, borderRadius: 10 }}>
-                              <Feather name="file" size={20} color={T.primary} />
-                              <Text style={{ flex: 1, color: T.primary, fontWeight: '600' }} numberOfLines={1}>{ev.file_path.split('/').pop()}</Text>
-                              <Feather name="external-link" size={16} color={T.mutedFg} />
+                            <Pressable key={ev.id} onPress={() => openEvidence(ev)} style={{ alignSelf: 'flex-start' }}>
+                              {showImageThumb ? (
+                                <Image
+                                  source={{ uri: imageUrl }}
+                                  style={{ width: 100, height: 100, borderRadius: 10, backgroundColor: T.muted }}
+                                  resizeMode="cover"
+                                  onError={() => setEvidenceImageFailed((prev) => ({ ...prev, [ev.id]: true }))}
+                                />
+                              ) : (
+                                <View style={{ width: 100, height: 100, borderRadius: 10, backgroundColor: T.muted, alignItems: 'center', justifyContent: 'center' }}>
+                                  <Feather name="image" size={32} color={T.mutedFg} />
+                                  <Text style={{ fontSize: 11, color: T.mutedFg, marginTop: 4 }}>{t('taskDetail.viewImage')}</Text>
+                                </View>
+                              )}
                             </Pressable>
                           );
-                        })}
-                      </View>
-                    )}
+                        }
+                        return (
+                          <Pressable key={ev.id} onPress={() => openEvidence(ev)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: T.muted, borderRadius: 10 }}>
+                            <Feather name="file" size={20} color={T.primary} />
+                            <Text style={{ flex: 1, color: T.primary, fontWeight: '600' }} numberOfLines={1}>{ev.file_path.split('/').pop()}</Text>
+                            <Feather name="external-link" size={16} color={T.mutedFg} />
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </>
                 )}
 
                 {/* Mostrar adjuntos del worker cuando está completa/enviada */}
                 {(task.statusKey === 'completed' || task.statusKey === 'approved' || task.statusKey === 'rejected') && task.startedAt && (
                   <>
-                    <Text style={sectionHeader}>{t('taskDetail.evidence')} (Worker)</Text>
+                    <View style={{ marginTop: 18, marginBottom: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: T.primary + '18', borderRadius: 10, borderLeftWidth: 4, borderLeftColor: T.primary }}>
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: T.primary, letterSpacing: 0.5 }}>{t('taskDetail.evidence')} (Worker)</Text>
+                    </View>
                     {workerEvidences.length === 0 ? (
                       <Text style={{ fontSize: 14, color: T.mutedFg }}>{t('taskDetail.noEvidence')}</Text>
                     ) : (
@@ -508,10 +523,6 @@ export function TaskDetailSheet({
                                     <Text style={{ fontSize: 11, color: T.mutedFg, marginTop: 4 }}>{t('taskDetail.viewImage')}</Text>
                                   </View>
                                 )}
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                                  <Feather name="image" size={14} color={T.primary} />
-                                  <Text style={{ fontSize: 12, color: T.primary, fontWeight: '600' }} numberOfLines={1}>{ev.file_path.split('/').pop()}</Text>
-                                </View>
                               </Pressable>
                             );
                           }
@@ -528,16 +539,35 @@ export function TaskDetailSheet({
                   </>
                 )}
 
-                {/* Botones para subir evidencia (solo worker cuando puede) */}
+                {/* Worker: solo tras Completar → preguntar si desea subir evidencia; si Sí, mostrar botones */}
+                {showEvidencePrompt && !userWantsToUploadEvidence && (
+                  <View style={{ marginTop: 14 }}>
+                    <Text style={{ fontSize: 15, color: T.foreground, fontWeight: '600', marginBottom: 12 }}>{t('taskDetail.evidenceQuestion')}</Text>
+                    <View style={{ flexDirection: 'row', gap: 12 }}>
+                      <Pressable onPress={() => { setUserWantsToUploadEvidence(true); }} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: T.primary, borderRadius: 12 }}>
+                        <Text style={{ fontWeight: '700', color: T.primaryFg }}>{t('taskDetail.evidenceYes')}</Text>
+                      </Pressable>
+                      <Pressable onPress={() => { setShowEvidenceAfterComplete(false); setUserWantsToUploadEvidence(false); onClose(); }} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: T.muted, borderRadius: 12, borderWidth: 1, borderColor: T.border }}>
+                        <Text style={{ fontWeight: '700', color: T.foreground }}>{t('taskDetail.evidenceNo')}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
                 {canUploadEvidence && (
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
-                    <Pressable onPress={handleUploadEvidence} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
-                      <Feather name="camera" size={20} color={T.primary} />
-                      <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addEvidence')}</Text>
-                    </Pressable>
-                    <Pressable onPress={handleUploadFile} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
-                      <Feather name="upload" size={20} color={T.primary} />
-                      <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addFile')}</Text>
+                  <View style={{ marginTop: 10 }}>
+                    <Text style={{ fontSize: 13, color: T.mutedFg, marginBottom: 8 }}>{t('taskDetail.evidenceOptional')}</Text>
+                    <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+                      <Pressable onPress={handleUploadEvidence} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
+                        <Feather name="camera" size={20} color={T.primary} />
+                        <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addEvidence')}</Text>
+                      </Pressable>
+                      <Pressable onPress={handleUploadFile} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
+                        <Feather name="upload" size={20} color={T.primary} />
+                        <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addFile')}</Text>
+                      </Pressable>
+                    </View>
+                    <Pressable onPress={() => { setShowEvidenceAfterComplete(false); setUserWantsToUploadEvidence(false); onClose(); }} style={{ marginTop: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: T.muted, borderRadius: 12, borderWidth: 1, borderColor: T.border }}>
+                      <Text style={{ fontWeight: '700', color: T.foreground }}>{t('taskDetail.doneWithEvidence')}</Text>
                     </Pressable>
                   </View>
                 )}
@@ -592,8 +622,8 @@ export function TaskDetailSheet({
                 </View>
               )}
 
-              {/* Close button when no actions */}
-              {!canTake && !canCompleteTask && !canRetry && !canApproveReject && (
+              {/* Close button when no actions (no mostrar si worker está en flujo "añadir evidencia opcional") */}
+              {!canTake && !canCompleteTask && !canRetry && !canApproveReject && !showEvidenceAfterComplete && (
                 <Pressable onPress={onClose} style={{ backgroundColor: T.muted, borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: T.border }}>
                   <Text style={{ color: T.foreground, fontWeight: '800' }}>{t('task.action.close')}</Text>
                 </Pressable>
@@ -627,8 +657,7 @@ export function TaskDetailSheet({
               </Pressable>
             </Modal>
           </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+        </View>
+      </Modal>
   );
 }
