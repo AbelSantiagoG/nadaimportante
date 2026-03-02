@@ -9,17 +9,18 @@ import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    Modal,
-    Pressable,
-    ScrollView,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
-import type { TaskStatus } from './TaskItem';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { TaskStatus, UiTask } from './TaskItem';
 
 type Category = { id: string; name: string };
 type Department = { id: string; name: string };
@@ -59,12 +60,17 @@ export function CreateTaskSheet({
   visible,
   onClose,
   onCreated,
+  mode = 'create',
+  taskToEdit,
 }: {
   visible: boolean;
   onClose: () => void;
   onCreated: () => void;
+  mode?: 'create' | 'edit';
+  taskToEdit?: UiTask | null;
 }) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [assigneeId, setAssigneeId] = useState<string | null>(null);
@@ -89,6 +95,21 @@ export function CreateTaskSheet({
   const [addModalOpen, setAddModalOpen] = useState<'category' | 'department' | null>(null);
   const [newName, setNewName] = useState('');
 
+  useEffect(() => {
+    if (visible && mode === 'edit' && taskToEdit) {
+      setTitle(taskToEdit.title);
+      setDescription(taskToEdit.description ?? '');
+      setPlannedHours(String(taskToEdit.plannedHours ?? 0));
+      try {
+        setDueDate(toISODateOnly(new Date(taskToEdit.dueDate)));
+      } catch {
+        setDueDate(toISODateOnly(new Date()));
+      }
+      const repeatValue = (taskToEdit.repeat as typeof RECURRENCE_OPTIONS[number] | null) ?? 'none';
+      setRecurrence(repeatValue);
+    }
+  }, [visible, mode, taskToEdit?.id]);
+
   const loadOptions = useCallback(async () => {
     if (!visible) return;
     setLoadingOptions(true);
@@ -102,10 +123,23 @@ export function CreateTaskSheet({
 
     const catData = (catRes.data ?? []) as Category[];
     setCategories(catData);
-    if (catData.length > 0 && !categoryId) setCategoryId(catData[0].id);
+    if (mode === 'edit' && taskToEdit) {
+      const match = catData.find((c) => c.name === (taskToEdit.category ?? ''));
+      if (match) {
+        setCategoryId(match.id);
+      }
+    } else if (catData.length > 0 && !categoryId) {
+      setCategoryId(catData[0].id);
+    }
 
     const deptData = (deptRes.data ?? []) as Department[];
     setDepartments(deptData);
+    if (mode === 'edit' && taskToEdit) {
+      const matchDept = deptData.find((d) => d.name === (taskToEdit.project ?? ''));
+      if (matchDept) {
+        setDepartmentId(matchDept.id);
+      }
+    }
 
     const usersPayload = usersRes.data as { ok?: boolean; users?: { id: string; full_name: string | null }[] } | null;
     const list: AssigneeOption[] = [];
@@ -118,10 +152,17 @@ export function CreateTaskSheet({
       if (!exists) list.unshift({ id: me.id, full_name: (me.user_metadata?.full_name as string) ?? me.email ?? '—' });
     }
     setAssignees(list);
-    if (list.length > 0 && !assigneeId) setAssigneeId(list[0].id);
+    if (mode === 'edit' && taskToEdit) {
+      const matchAssignee = list.find((a) => a.full_name === (taskToEdit.assigneeName ?? ''));
+      if (matchAssignee) {
+        setAssigneeId(matchAssignee.id);
+      }
+    } else if (list.length > 0 && !assigneeId) {
+      setAssigneeId(list[0].id);
+    }
 
     setLoadingOptions(false);
-  }, [visible]);
+  }, [visible, mode, taskToEdit, categoryId, assigneeId]);
 
   useEffect(() => {
     if (visible) loadOptions();
@@ -236,6 +277,32 @@ export function CreateTaskSheet({
     const repeatValue = recurrence === 'none' ? null : recurrence;
 
     setSaving(true);
+
+    if (mode === 'edit' && taskToEdit) {
+      const { error: updateError } = await supabase
+        .from('tasks')
+        .update({
+          title: titleTrim,
+          description: description.trim() || null,
+          due_at,
+          planned_minutes,
+          category_id: categoryId || null,
+          department_id: departmentId || null,
+          assigned_to_user_id: assigneeId || null,
+          ...(repeatValue && { repeat: repeatValue }),
+        })
+        .eq('id', taskToEdit.id);
+
+      setSaving(false);
+      if (updateError) {
+        console.log('update task error', updateError);
+        Alert.alert(t('createTask.error'), updateError.message ?? t('createTask.createFailed'));
+        return;
+      }
+      Alert.alert('', t('createTask.created'));
+      onCreated();
+      return;
+    }
 
     const { data: newTask, error: taskError } = await supabase
       .from('tasks')
@@ -462,7 +529,7 @@ export function CreateTaskSheet({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: T.background }}>
+      <View style={{ flex: 1, backgroundColor: T.background, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {/* Header */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.border }}>
           <Pressable onPress={onClose} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} hitSlop={12}>

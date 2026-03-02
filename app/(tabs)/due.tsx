@@ -182,6 +182,7 @@ export default function DueScreen() {
         visible={open}
         task={selected}
         onClose={() => setOpen(false)}
+        mode="readonly"
         onTake={async (task) => {
           const err = await takeTask(task.id);
           if (!err) {
