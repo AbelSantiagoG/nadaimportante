@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
 
     const { data: rows, error } = await supabaseAdmin
       .from("profiles")
-      .select("id, full_name, user_permission_roles(permission_roles!user_permission_roles_role_id_fkey(key))")
+      .select("id, full_name, user_permission_roles(permission_roles(key))")
       .order("full_name", { ascending: true });
 
     if (error) return json({ ok: false, message: error.message }, 500);
