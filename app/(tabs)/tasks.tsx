@@ -44,6 +44,8 @@ export default function TasksScreen() {
   const [selected, setSelected] = useState<UiTask | null>(null);
   const [open, setOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<UiTask | null>(null);
 
   const takeTask = useCallback(async (taskId: string) => {
     const { error } = await supabase.rpc('take_task', { p_task_id: taskId });
@@ -216,6 +218,23 @@ export default function TasksScreen() {
             load();
             setOpen(false);
           }
+        }}
+        onEdit={(task) => {
+          setEditingTask(task);
+          setEditOpen(true);
+        }}
+      />
+
+      <CreateTaskSheet
+        visible={editOpen}
+        mode="edit"
+        taskToEdit={editingTask}
+        onClose={() => setEditOpen(false)}
+        onCreated={async () => {
+          setEditOpen(false);
+          const list = await load();
+          const updated = editingTask ? list.find((t) => t.id === editingTask.id) ?? null : null;
+          setSelected(updated);
         }}
       />
     </>

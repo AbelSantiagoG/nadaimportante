@@ -68,6 +68,7 @@ export function TaskDetailSheet({
   onComplete,
   onApprove,
   onReject,
+  onEdit,
   mode = 'action',
 }: {
   visible: boolean;
@@ -77,6 +78,7 @@ export function TaskDetailSheet({
   onComplete: (task: UiTask, actualMinutes?: number) => void;
   onApprove: (task: UiTask) => void;
   onReject: (task: UiTask, reason: string) => void;
+  onEdit?: (task: UiTask) => void;
   mode?: 'action' | 'readonly';
 }) {
   const { t, i18n } = useTranslation();
@@ -104,6 +106,8 @@ export function TaskDetailSheet({
 
   // Admin/Manager actions
   const canApproveReject = allowActions && !!task && canReview && canReviewTask(task);
+  const canEdit =
+    allowActions && !!task && canReview && task.statusKey !== 'completed' && task.statusKey !== 'approved';
 
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -576,6 +580,17 @@ export function TaskDetailSheet({
 
             {/* Actions */}
             <View style={{ gap: 10, marginTop: 20 }}>
+              {/* Admin/Manager: Edit task (only before completed/approved, and only when actions are allowed) */}
+              {canEdit && (
+                <Pressable
+                  onPress={() => {
+                    if (task) onEdit?.(task);
+                  }}
+                  style={{ backgroundColor: T.card, borderRadius: 14, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: T.border }}
+                >
+                  <Text style={{ color: T.foreground, fontWeight: '800' }}>{t('taskDetail.edit')}</Text>
+                </Pressable>
+              )}
               {/* Worker: Take task */}
               {canTake && (
                 <Pressable onPress={handleTakePress} style={{ backgroundColor: T.primary, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
