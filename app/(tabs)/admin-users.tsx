@@ -1,3 +1,4 @@
+import { useContentLayout } from '@/src/hooks/useContentLayout';
 import { supabase } from '@/src/lib/supabase';
 import { T } from '@/src/theme/tokens';
 import { Feather } from '@expo/vector-icons';
@@ -25,6 +26,7 @@ type UserRow = {
 
 export default function AdminUsersScreen() {
   const { t } = useTranslation();
+  const { isWide, maxContentWidth } = useContentLayout();
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState<UserRow[]>([]);
 
@@ -42,10 +44,9 @@ export default function AdminUsersScreen() {
     return (
       fullName.trim().length >= 2 &&
       email.trim().includes('@') &&
-      password.length >= 6 &&
-      (roleKey === 'manager' || roleKey === 'worker')
+      password.length >= 6
     );
-  }, [fullName, email, password, roleKey]);
+  }, [fullName, email, password]);
 
   const loadUsers = useCallback(async (showRefreshIndicator = false) => {
     if (showRefreshIndicator) setRefreshing(true);
@@ -179,7 +180,8 @@ export default function AdminUsersScreen() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: T.background }}>
+    <View style={{ flex: 1, backgroundColor: T.background, alignItems: isWide ? 'center' : 'stretch' }}>
+      <View style={[{ flex: 1, width: '100%' }, maxContentWidth != null && { maxWidth: maxContentWidth }]}>
       <FlatList
         data={users}
         keyExtractor={(x) => x.id}
@@ -226,11 +228,12 @@ export default function AdminUsersScreen() {
         )}
         ListEmptyComponent={
           <View style={{ height: 180, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: T.mutedFg }}>No hay usuarios</Text>
+            <Text style={{ color: T.mutedFg }}>{t('users.empty')}</Text>
           </View>
         }
       />
 
+      </View>
       {/* FAB */}
       <Pressable
         onPress={() => setOpen(true)}

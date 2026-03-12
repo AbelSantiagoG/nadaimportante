@@ -1,3 +1,4 @@
+import { EVIDENCE_BUCKET } from '@/src/lib/storage';
 import { supabase } from '@/src/lib/supabase';
 import { T } from '@/src/theme/tokens';
 import { Feather } from '@expo/vector-icons';
@@ -9,18 +10,18 @@ import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
+    ActivityIndicator,
+    Alert,
+    Image,
+    Modal,
+    Pressable,
+    ScrollView,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { TaskStatus, UiTask } from './TaskItem';
+import type { RepeatRule, TaskStatus, UiTask } from './TaskItem';
 
 type Category = { id: string; name: string };
 type Department = { id: string; name: string };
@@ -29,7 +30,9 @@ type ChecklistItem = { id: string; text: string; completed: boolean };
 type PendingPhoto = { uri: string };
 type PendingFile = { uri: string; name?: string; mimeType?: string };
 
-const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
+const RECURRENCE_UNITS = ['day', 'week', 'month', 'year'] as const;
+/** 0=Lu, 1=Ma, 2=Mi, 3=Ju, 4=Vi, 5=Sa, 6=Do */
+const WEEKDAY_LETTERS = ['M', 'D', 'M', 'D', 'F', 'S', 'S'];
 
 function toISODateOnly(d: Date) {
   const y = d.getFullYear();
@@ -75,7 +78,7 @@ export function CreateTaskSheet({
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [assigneeId, setAssigneeId] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState(() => toISODateOnly(new Date()));
-  const [recurrence, setRecurrence] = useState<typeof RECURRENCE_OPTIONS[number]>('none');
+  const [repeatRule, setRepeatRule] = useState<RepeatRule | null>(null);
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [plannedHours, setPlannedHours] = useState('0');
@@ -91,7 +94,7 @@ export function CreateTaskSheet({
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const [pickerOpen, setPickerOpen] = useState<'category' | 'assignee' | 'recurrence' | 'department' | null>(null);
+  const [pickerOpen, setPickerOpen] = useState<'category' | 'assignee' | 'unit' | 'department' | null>(null);
   const [addModalOpen, setAddModalOpen] = useState<'category' | 'department' | null>(null);
   const [newName, setNewName] = useState('');
 
@@ -105,8 +108,11 @@ export function CreateTaskSheet({
       } catch {
         setDueDate(toISODateOnly(new Date()));
       }
-      const repeatValue = (taskToEdit.repeat as typeof RECURRENCE_OPTIONS[number] | null) ?? 'none';
-      setRecurrence(repeatValue);
+      if (taskToEdit.repeatRule) {
+        setRepeatRule({ ...taskToEdit.repeatRule });
+      } else {
+        setRepeatRule(null);
+      }
     }
   }, [visible, mode, taskToEdit?.id]);
 
@@ -114,11 +120,10 @@ export function CreateTaskSheet({
     if (!visible) return;
     setLoadingOptions(true);
 
-    const [catRes, deptRes, usersRes, meRes] = await Promise.all([
+    const [catRes, deptRes, usersRes] = await Promise.all([
       supabase.from('categories').select('id, name').eq('is_active', true).order('name'),
       supabase.from('departments').select('id, name').eq('is_active', true).order('name'),
       supabase.functions.invoke('admin-list-users'),
-      supabase.auth.getUser(),
     ]);
 
     const catData = (catRes.data ?? []) as Category[];
@@ -141,15 +146,15 @@ export function CreateTaskSheet({
       }
     }
 
-    const usersPayload = usersRes.data as { ok?: boolean; users?: { id: string; full_name: string | null }[] } | null;
+    const usersPayload = usersRes.data as { ok?: boolean; users?: { id: string; full_name: string | null; roles?: string }[] } | null;
     const list: AssigneeOption[] = [];
     if (usersPayload?.ok && Array.isArray(usersPayload.users)) {
-      usersPayload.users.forEach((u) => list.push({ id: u.id, full_name: u.full_name ?? '—' }));
-    }
-    const me = meRes.data?.user;
-    if (me) {
-      const exists = list.some((a) => a.id === me.id);
-      if (!exists) list.unshift({ id: me.id, full_name: (me.user_metadata?.full_name as string) ?? me.email ?? '—' });
+      const adminKeys = ['admin'];
+      usersPayload.users.forEach((u) => {
+        const roles = (u.roles ?? '').split(',').map((r) => r.trim().toLowerCase()).filter(Boolean);
+        const isAdmin = roles.some((r) => adminKeys.includes(r));
+        if (!isAdmin) list.push({ id: u.id, full_name: u.full_name ?? '—' });
+      });
     }
     setAssignees(list);
     if (mode === 'edit' && taskToEdit) {
@@ -217,6 +222,17 @@ export function CreateTaskSheet({
     setPendingPhotos((prev) => [...prev, ...newUris]);
   };
 
+  const pickCamera = async () => {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('', t('createTask.cameraPermission'));
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({ quality: 0.85 });
+    if (result.canceled || !result.assets?.length) return;
+    setPendingPhotos((prev) => [...prev, ...result.assets.map((a) => ({ uri: a.uri }))]);
+  };
+
   const removePendingPhoto = (index: number) => {
     setPendingPhotos((prev) => prev.filter((_, i) => i !== index));
   };
@@ -274,52 +290,123 @@ export function CreateTaskSheet({
     const hours = plannedHours.trim() ? parseFloat(plannedHours.replace(',', '.')) : 0;
     const planned_minutes = Math.round(Math.max(0, hours) * 60);
     const due_at = dueDate ? `${dueDate}T23:59:59.000Z` : new Date().toISOString();
-    const repeatValue = recurrence === 'none' ? null : recurrence;
+    const repeat_rule_payload = repeatRule
+      ? {
+          interval: repeatRule.interval,
+          unit: repeatRule.unit,
+          ...(repeatRule.weekdays && repeatRule.weekdays.length > 0 && { weekdays: repeatRule.weekdays }),
+          ...(repeatRule.until && { until: repeatRule.until }),
+        }
+      : null;
+    const legacyRepeat = repeatRule
+      ? repeatRule.unit === 'day'
+        ? 'daily'
+        : repeatRule.unit === 'week'
+          ? 'weekly'
+          : repeatRule.unit === 'month'
+            ? 'monthly'
+            : null
+      : null;
 
     setSaving(true);
 
     if (mode === 'edit' && taskToEdit) {
-      const { error: updateError } = await supabase
-        .from('tasks')
-        .update({
-          title: titleTrim,
-          description: description.trim() || null,
-          due_at,
-          planned_minutes,
-          category_id: categoryId || null,
-          department_id: departmentId || null,
-          assigned_to_user_id: assigneeId || null,
-          ...(repeatValue && { repeat: repeatValue }),
-        })
-        .eq('id', taskToEdit.id);
-
-      setSaving(false);
-      if (updateError) {
-        console.log('update task error', updateError);
-        Alert.alert(t('createTask.error'), updateError.message ?? t('createTask.createFailed'));
-        return;
-      }
-      Alert.alert('', t('createTask.created'));
-      onCreated();
-      return;
-    }
-
-    const { data: newTask, error: taskError } = await supabase
-      .from('tasks')
-      .insert({
+      const updatePayloadWithRule = {
         title: titleTrim,
         description: description.trim() || null,
-        status,
         due_at,
         planned_minutes,
         category_id: categoryId || null,
         department_id: departmentId || null,
         assigned_to_user_id: assigneeId || null,
-        created_by: userId,
-        ...(repeatValue && { repeat: repeatValue }),
-      })
-      .select('id')
-      .single();
+        repeat_rule: repeat_rule_payload,
+        repeat: legacyRepeat ?? 'none',
+      };
+      let { error: updateError } = await supabase
+        .from('tasks')
+        .update(updatePayloadWithRule)
+        .eq('id', taskToEdit.id);
+
+      if (updateError?.code === '42703') {
+        const { repeat_rule: _, ...payloadWithoutRule } = updatePayloadWithRule;
+        const res = await supabase.from('tasks').update(payloadWithoutRule).eq('id', taskToEdit.id);
+        updateError = res.error;
+      }
+
+      if (updateError) {
+        setSaving(false);
+        console.log('update task error', updateError);
+        Alert.alert(t('createTask.error'), updateError.message ?? t('createTask.createFailed'));
+        return;
+      }
+
+      const taskId = taskToEdit.id;
+      for (const photo of pendingPhotos) {
+        try {
+          const ext = (photo.uri.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+          const filePath = `tasks/${taskId}/${Crypto.randomUUID()}.${ext}`;
+          const base64 = await FileSystem.readAsStringAsync(photo.uri, { encoding: 'base64' });
+          const arrayBuffer = decode(base64);
+          const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+          const { error: uploadErr } = await supabase.storage.from(EVIDENCE_BUCKET).upload(filePath, arrayBuffer, { contentType, upsert: false });
+          if (uploadErr) {
+            console.log('upload evidence error', uploadErr);
+            continue;
+          }
+          const { error: rpcErr } = await supabase.rpc('add_task_evidence', { p_task_id: taskId, p_file_path: filePath, p_note: null });
+          if (rpcErr) {
+            await supabase.from('task_evidence').insert({ task_id: taskId, file_path: filePath, uploaded_by: userId, note: null });
+          }
+        } catch (e) {
+          console.log('evidence upload exception', e);
+        }
+      }
+      for (const file of pendingFiles) {
+        try {
+          const ext = (file.name?.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+          const filePath = `tasks/${taskId}/${Crypto.randomUUID()}.${ext}`;
+          const base64 = await FileSystem.readAsStringAsync(file.uri, { encoding: 'base64' });
+          const arrayBuffer = decode(base64);
+          const contentType = file.mimeType || 'application/octet-stream';
+          const { error: uploadErr } = await supabase.storage.from(EVIDENCE_BUCKET).upload(filePath, arrayBuffer, { contentType, upsert: false });
+          if (uploadErr) {
+            console.log('file evidence upload error', uploadErr);
+            continue;
+          }
+          const { error: rpcErr } = await supabase.rpc('add_task_evidence', { p_task_id: taskId, p_file_path: filePath, p_note: null });
+          if (rpcErr) {
+            await supabase.from('task_evidence').insert({ task_id: taskId, file_path: filePath, uploaded_by: userId, note: null });
+          }
+        } catch (e) {
+          console.log('file evidence upload exception', e);
+        }
+      }
+
+      setSaving(false);
+      Alert.alert('', t('createTask.edited'));
+      onCreated();
+      return;
+    }
+
+    const insertPayloadWithRule = {
+      title: titleTrim,
+      description: description.trim() || null,
+      status,
+      due_at,
+      planned_minutes,
+      category_id: categoryId || null,
+      department_id: departmentId || null,
+      assigned_to_user_id: assigneeId || null,
+      created_by: userId,
+      repeat_rule: repeat_rule_payload,
+      repeat: legacyRepeat ?? 'none',
+    };
+    let result = await supabase.from('tasks').insert(insertPayloadWithRule).select('id').single();
+    if (result.error?.code === '42703') {
+      const { repeat_rule: __, ...payloadWithoutRule } = insertPayloadWithRule;
+      result = await supabase.from('tasks').insert(payloadWithoutRule).select('id').single();
+    }
+    const { data: newTask, error: taskError } = result;
 
     if (taskError || !newTask?.id) {
       setSaving(false);
@@ -350,7 +437,7 @@ export function CreateTaskSheet({
         const arrayBuffer = decode(base64);
         const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
         const { error: uploadErr } = await supabase.storage
-          .from('task-evidence')
+          .from(EVIDENCE_BUCKET)
           .upload(filePath, arrayBuffer, { contentType, upsert: false });
         if (uploadErr) {
           console.log('upload evidence error', uploadErr);
@@ -382,7 +469,7 @@ export function CreateTaskSheet({
         const arrayBuffer = decode(base64);
         const contentType = file.mimeType || 'application/octet-stream';
         const { error: uploadErr } = await supabase.storage
-          .from('task-evidence')
+          .from(EVIDENCE_BUCKET)
           .upload(filePath, arrayBuffer, { contentType, upsert: false });
         if (uploadErr) {
           console.log('file evidence upload error', uploadErr);
@@ -411,9 +498,13 @@ export function CreateTaskSheet({
     onCreated();
   };
 
-  const recurrenceLabel = (r: typeof RECURRENCE_OPTIONS[number]) => {
-    const key: Record<typeof r, string> = { none: 'recurrenceNone', daily: 'recurrenceDaily', weekly: 'recurrenceWeekly', monthly: 'recurrenceMonthly' };
-    return t(`createTask.${key[r]}`);
+  const toggleWeekday = (dayIndex: number) => {
+    setRepeatRule((prev) => {
+      if (!prev || prev.unit !== 'week') return prev;
+      const w = prev.weekdays ?? [];
+      const next = w.includes(dayIndex) ? w.filter((d) => d !== dayIndex) : [...w, dayIndex].sort((a, b) => a - b);
+      return { ...prev, weekdays: next.length ? next : [dayIndex] };
+    });
   };
 
   if (!visible) return null;
@@ -425,14 +516,14 @@ export function CreateTaskSheet({
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }} onPress={() => setPickerOpen(null)}>
             <View style={{ backgroundColor: T.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: 320 }}>
               <ScrollView>
+                <Pressable onPress={() => { setAddModalOpen('category'); setNewName(''); }} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.border, marginBottom: 8 }}>
+                  <Text style={{ color: T.primary, fontWeight: '600' }}>+ {t('createTask.categoryAdd')}</Text>
+                </Pressable>
                 {categories.map((c) => (
                   <Pressable key={c.id} onPress={() => { setCategoryId(c.id); setPickerOpen(null); }} style={{ paddingVertical: 12 }}>
                     <Text style={{ color: T.foreground, fontWeight: categoryId === c.id ? '700' : '400' }}>{c.name}</Text>
                   </Pressable>
                 ))}
-                <Pressable onPress={() => { setAddModalOpen('category'); setNewName(''); }} style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: T.border, marginTop: 8 }}>
-                  <Text style={{ color: T.primary, fontWeight: '600' }}>+ {t('createTask.categoryAdd')}</Text>
-                </Pressable>
               </ScrollView>
             </View>
           </Pressable>
@@ -456,14 +547,28 @@ export function CreateTaskSheet({
         </Modal>
       );
     }
-    if (pickerOpen === 'recurrence') {
+    if (pickerOpen === 'unit') {
       return (
         <Modal visible transparent animationType="fade">
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }} onPress={() => setPickerOpen(null)}>
             <View style={{ backgroundColor: T.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16 }}>
-              {RECURRENCE_OPTIONS.map((r) => (
-                <Pressable key={r} onPress={() => { setRecurrence(r); setPickerOpen(null); }} style={{ paddingVertical: 12 }}>
-                  <Text style={{ color: T.foreground, fontWeight: recurrence === r ? '700' : '400' }}>{recurrenceLabel(r)}</Text>
+              {RECURRENCE_UNITS.map((u) => (
+                <Pressable
+                  key={u}
+                  onPress={() => {
+                    setRepeatRule((prev) => ({
+                      interval: prev?.interval ?? 1,
+                      unit: u,
+                      weekdays: u === 'week' ? (prev?.weekdays?.length ? prev.weekdays : [1]) : undefined,
+                      until: prev?.until ?? null,
+                    }));
+                    setPickerOpen(null);
+                  }}
+                  style={{ paddingVertical: 12 }}
+                >
+                  <Text style={{ color: T.foreground, fontWeight: repeatRule?.unit === u ? '700' : '400' }}>
+                    {t(`createTask.recurrenceUnit.${u}`)}
+                  </Text>
                 </Pressable>
               ))}
             </View>
@@ -477,6 +582,9 @@ export function CreateTaskSheet({
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }} onPress={() => setPickerOpen(null)}>
             <View style={{ backgroundColor: T.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: 320 }}>
               <ScrollView>
+                <Pressable onPress={() => { setAddModalOpen('department'); setNewName(''); }} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.border, marginBottom: 8 }}>
+                  <Text style={{ color: T.primary, fontWeight: '600' }}>+ {t('createTask.projectAdd')}</Text>
+                </Pressable>
                 <Pressable onPress={() => { setDepartmentId(null); setPickerOpen(null); }} style={{ paddingVertical: 12 }}>
                   <Text style={{ color: T.mutedFg, fontWeight: !departmentId ? '700' : '400' }}>—</Text>
                 </Pressable>
@@ -485,9 +593,6 @@ export function CreateTaskSheet({
                     <Text style={{ color: T.foreground, fontWeight: departmentId === d.id ? '700' : '400' }}>{d.name}</Text>
                   </Pressable>
                 ))}
-                <Pressable onPress={() => { setAddModalOpen('department'); setNewName(''); }} style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: T.border, marginTop: 8 }}>
-                  <Text style={{ color: T.primary, fontWeight: '600' }}>+ {t('createTask.projectAdd')}</Text>
-                </Pressable>
               </ScrollView>
             </View>
           </Pressable>
@@ -567,18 +672,75 @@ export function CreateTaskSheet({
                     <Feather name="chevron-down" size={18} color={T.mutedFg} />
                   </Pressable>
                 </View>
-                <View style={{ flexDirection: 'row', gap: 12, marginBottom: 14 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={labelStyle}>{t('createTask.dueDate')}</Text>
-                    <TextInput value={dueDate} onChangeText={setDueDate} placeholder="YYYY-MM-DD" placeholderTextColor={T.mutedFg} style={inputStyle} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={labelStyle}>{t('createTask.recurrence')}</Text>
-                    <Pressable onPress={() => setPickerOpen('recurrence')} style={{ ...inputStyle, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ color: T.foreground }}>{recurrenceLabel(recurrence)}</Text>
-                      <Feather name="chevron-down" size={18} color={T.mutedFg} />
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={labelStyle}>{t('createTask.dueDate')}</Text>
+                  <TextInput value={dueDate} onChangeText={setDueDate} placeholder="YYYY-MM-DD" placeholderTextColor={T.mutedFg} style={inputStyle} />
+                </View>
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={labelStyle}>{t('createTask.recurrence')}</Text>
+                  {!repeatRule ? (
+                    <Pressable
+                      onPress={() => setRepeatRule({ interval: 1, unit: 'week', weekdays: [1], until: null })}
+                      style={{ ...inputStyle, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                    >
+                      <Text style={{ color: T.mutedFg }}>{t('createTask.recurrenceNone')}</Text>
+                      <Text style={{ color: T.primary, fontWeight: '600' }}>+ {t('createTask.recurrenceAdd')}</Text>
                     </Pressable>
-                  </View>
+                  ) : (
+                    <View style={{ backgroundColor: T.muted, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: T.border }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                        <Text style={{ fontSize: 12, color: T.mutedFg }}>{t('createTask.repeatEvery')}</Text>
+                        <TextInput
+                          value={String(repeatRule.interval)}
+                          onChangeText={(v) => setRepeatRule((p) => (p ? { ...p, interval: Math.max(1, parseInt(v, 10) || 1) } : p))}
+                          keyboardType="number-pad"
+                          style={{ width: 44, ...inputStyle, paddingVertical: 6 }}
+                        />
+                        <Pressable
+                          onPress={() => setPickerOpen('unit')}
+                          style={{ flexDirection: 'row', alignItems: 'center', ...inputStyle, paddingVertical: 8, minWidth: 90 }}
+                        >
+                          <Text style={{ color: T.foreground }}>{t(`createTask.recurrenceUnit.${repeatRule.unit}`)}</Text>
+                          <Feather name="chevron-down" size={16} color={T.mutedFg} style={{ marginLeft: 4 }} />
+                        </Pressable>
+                        <Pressable onPress={() => setRepeatRule(null)} hitSlop={12} style={{ marginLeft: 'auto' }}>
+                          <Feather name="trash-2" size={18} color={T.status.rejectedFg} />
+                        </Pressable>
+                      </View>
+                      {repeatRule.unit === 'week' && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                          {WEEKDAY_LETTERS.map((letter, idx) => (
+                            <Pressable
+                              key={idx}
+                              onPress={() => toggleWeekday(idx)}
+                              style={{
+                                width: 36,
+                                height: 36,
+                                borderRadius: 18,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: (repeatRule.weekdays ?? []).includes(idx) ? T.primary : T.card,
+                                borderWidth: 1,
+                                borderColor: T.border,
+                              }}
+                            >
+                              <Text style={{ fontWeight: '700', color: (repeatRule.weekdays ?? []).includes(idx) ? T.primaryFg : T.foreground }}>{letter}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      )}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ fontSize: 12, color: T.mutedFg }}>{t('createTask.repeatUntil')}</Text>
+                        <TextInput
+                          value={repeatRule.until ?? ''}
+                          onChangeText={(v) => setRepeatRule((p) => (p ? { ...p, until: v.trim() || null } : p))}
+                          placeholder="YYYY-MM-DD"
+                          placeholderTextColor={T.mutedFg}
+                          style={{ flex: 1, ...inputStyle, paddingVertical: 8 }}
+                        />
+                      </View>
+                    </View>
+                  )}
                 </View>
               </>
             )}
@@ -636,8 +798,12 @@ export function CreateTaskSheet({
           <View style={{ backgroundColor: T.card, borderRadius: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: T.border, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 }}>
             <Text style={sectionHeader}>{t('createTask.attachments')}</Text>
             <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-              <Pressable onPress={pickPhoto} style={{ width: '48%', borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: T.muted }}>
+              <Pressable onPress={pickCamera} style={{ width: '48%', borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: T.muted }}>
                 <Feather name="camera" size={28} color={T.mutedFg} />
+                <Text style={{ marginTop: 8, fontSize: 14, color: T.mutedFg }}>{t('taskDetail.takePhoto')}</Text>
+              </Pressable>
+              <Pressable onPress={pickPhoto} style={{ width: '48%', borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: T.muted }}>
+                <Feather name="image" size={28} color={T.mutedFg} />
                 <Text style={{ marginTop: 8, fontSize: 14, color: T.mutedFg }}>{t('createTask.photo')}</Text>
               </Pressable>
               <Pressable onPress={pickFile} style={{ width: '48%', borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: T.muted }}>

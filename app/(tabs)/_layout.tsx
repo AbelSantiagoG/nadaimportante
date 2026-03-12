@@ -1,3 +1,4 @@
+import { useContentLayout } from '@/src/hooks/useContentLayout';
 import { useMyRole } from '@/src/hooks/useMyRole';
 import i18n from '@/src/i18n';
 import { supabase } from '@/src/lib/supabase';
@@ -13,6 +14,7 @@ export default function TabsLayout() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { isWide } = useContentLayout();
 
   const { loading: roleLoading, isAdmin, isManager, isWorker, error } = useMyRole();
   const canSeeAllTabs = isAdmin || isManager;
@@ -99,6 +101,7 @@ export default function TabsLayout() {
               paddingBottom: bottomPad,
               borderTopWidth: 0,
               backgroundColor: T.primary,
+              ...(isWide && { paddingHorizontal: 24 }),
             },
         tabBarActiveTintColor: T.primaryFg,
         tabBarInactiveTintColor: 'rgba(255,255,255,0.65)',
@@ -118,6 +121,7 @@ export default function TabsLayout() {
         ),
         sceneStyle: {
           backgroundColor: T.background,
+          flex: 1,
         },
       }}
       initialRouteName="tasks"
@@ -131,7 +135,7 @@ export default function TabsLayout() {
         }}
       />
 
-      {/* due y overview: solo admin/manager; worker es redirigido a tasks */}
+      {/* due y stats: solo admin/manager */}
       <Tabs.Screen
         name="due"
         options={{
@@ -142,7 +146,17 @@ export default function TabsLayout() {
         redirect={!canSeeAllTabs}
       />
 
-    <Tabs.Screen
+      <Tabs.Screen
+        name="stats"
+        options={{
+          title: t('tabs.stats'),
+          tabBarLabel: t('tabs.stats'),
+          tabBarIcon: ({ color, size }) => <Feather name="bar-chart-2" color={color} size={size ?? 22} />,
+        }}
+        redirect={!canSeeAllTabs}
+      />
+
+      <Tabs.Screen
       name="admin-users"
       options={{
         title: t('tabs.users'),

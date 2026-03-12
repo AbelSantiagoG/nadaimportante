@@ -1,4 +1,6 @@
+import { statusStyle } from '@/src/components/TaskItem';
 import { useMyRole } from '@/src/hooks/useMyRole';
+import { EVIDENCE_BUCKET } from '@/src/lib/storage';
 import { supabase } from '@/src/lib/supabase';
 import { T } from '@/src/theme/tokens';
 import { canReviewTask, canWorkerCompleteTask, canWorkerTakeTask, getTaskStatusLabel, shouldShowOverdueBadge } from '@/src/utils/taskHelpers';
@@ -43,7 +45,29 @@ function formatDateLong(iso: string | null | undefined, locale: string) {
   });
 }
 
-function recurrenceLabel(repeat: string | null | undefined, t: (k: string) => string): string {
+const WEEKDAY_NAMES_DE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const WEEKDAY_NAMES_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function recurrenceLabel(
+  repeat: string | null | undefined,
+  repeatRule: { interval: number; unit: string; weekdays?: number[]; until?: string | null } | null | undefined,
+  t: (k: string) => string,
+  lng: string
+): string {
+  if (repeatRule?.unit) {
+    const u = t(`createTask.recurrenceUnit.${repeatRule.unit}`);
+    const part = `${repeatRule.interval} ${u}`;
+    const days =
+      repeatRule.unit === 'week' &&
+      repeatRule.weekdays &&
+      repeatRule.weekdays.length > 0
+        ? (lng === 'de' ? WEEKDAY_NAMES_DE : WEEKDAY_NAMES_EN)
+            .filter((_, i) => repeatRule.weekdays!.includes(i))
+            .join(', ')
+        : '';
+    const until = repeatRule.until ? ` ${t('createTask.repeatUntil')} ${repeatRule.until}` : '';
+    return days ? `${part} (${days})${until}` : `${part}${until}`;
+  }
   if (!repeat || repeat === 'none') return t('createTask.recurrenceNone');
   const key: Record<string, string> = { daily: 'recurrenceDaily', weekly: 'recurrenceWeekly', monthly: 'recurrenceMonthly' };
   return t(`createTask.${key[repeat] ?? 'recurrenceNone'}`);
@@ -70,6 +94,7 @@ export function TaskDetailSheet({
   onReject,
   onEdit,
   mode = 'action',
+  evidenceRefreshKey = 0,
 }: {
   visible: boolean;
   task: UiTask | null;
@@ -80,6 +105,7 @@ export function TaskDetailSheet({
   onReject: (task: UiTask, reason: string) => void;
   onEdit?: (task: UiTask) => void;
   mode?: 'action' | 'readonly';
+  evidenceRefreshKey?: number;
 }) {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -91,6 +117,7 @@ export function TaskDetailSheet({
 
   const [showEvidenceAfterComplete, setShowEvidenceAfterComplete] = useState(false);
   const [userWantsToUploadEvidence, setUserWantsToUploadEvidence] = useState(false);
+  const [workerAddingEvidenceBeforeComplete, setWorkerAddingEvidenceBeforeComplete] = useState(false);
 
   // Worker actions
   const canTake = allowActions && !!task && isWorker && canWorkerTakeTask(task);
@@ -102,7 +129,9 @@ export function TaskDetailSheet({
     isWorker &&
     task.statusKey === 'completed' &&
     showEvidenceAfterComplete;
-  const canUploadEvidence = showEvidencePrompt && userWantsToUploadEvidence;
+  const canUploadEvidence =
+    (showEvidencePrompt && userWantsToUploadEvidence) ||
+    (!!task && isWorker && canWorkerCompleteTask(task) && workerAddingEvidenceBeforeComplete);
 
   // Admin/Manager actions
   const canApproveReject = allowActions && !!task && canReview && canReviewTask(task);
@@ -122,6 +151,12 @@ export function TaskDetailSheet({
   const [loadingExtra, setLoadingExtra] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+
+  useEffect(() => {
+    if (!visible || !task) {
+      setWorkerAddingEvidenceBeforeComplete(false);
+    }
+  }, [visible, task?.id]);
 
   const loadEvidence = useCallback(async (taskId: string, startedAt: string | null | undefined) => {
     const { data: userData } = await supabase.auth.getUser();
@@ -158,7 +193,7 @@ export function TaskDetailSheet({
       return;
     }
     const urlResults = await Promise.all(
-      allEvidences.map((ev) => supabase.storage.from('task-evidence').createSignedUrl(ev.file_path, 60 * 10))
+      allEvidences.map((ev) => supabase.storage.from(EVIDENCE_BUCKET).createSignedUrl(ev.file_path, 60 * 10))
     );
     const urls: Record<string, string> = {};
     for (let i = 0; i < allEvidences.length; i++) {
@@ -167,7 +202,7 @@ export function TaskDetailSheet({
       if (r?.data?.signedUrl) {
         urls[ev.id] = r.data.signedUrl;
       } else {
-        const { data: publicData } = supabase.storage.from('task-evidence').getPublicUrl(ev.file_path);
+        const { data: publicData } = supabase.storage.from(EVIDENCE_BUCKET).getPublicUrl(ev.file_path);
         if (publicData?.publicUrl) urls[ev.id] = publicData.publicUrl;
       }
     }
@@ -189,7 +224,7 @@ export function TaskDetailSheet({
     if (!task?.id || !visible) return;
     setLoadingExtra(true);
     Promise.all([loadEvidence(task.id, task.startedAt), loadChecklistAndTime(task.id)]).then(() => setLoadingExtra(false));
-  }, [task?.id, task?.startedAt, visible, loadEvidence, loadChecklistAndTime]);
+  }, [task?.id, task?.startedAt, visible, evidenceRefreshKey, loadEvidence, loadChecklistAndTime]);
 
   // Reset scroll y estado de evidencia al abrir el detalle
   useEffect(() => {
@@ -207,23 +242,31 @@ export function TaskDetailSheet({
     const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
     const arrayBuffer = decode(base64);
     const contentType = mimeType || 'application/octet-stream';
-    const { error: uploadErr } = await supabase.storage.from('task-evidence').upload(filePath, arrayBuffer, { contentType, upsert: false });
+    const { error: uploadErr } = await supabase.storage.from(EVIDENCE_BUCKET).upload(filePath, arrayBuffer, { contentType, upsert: false });
     if (uploadErr) {
-      Alert.alert('', uploadErr.message || 'Error al subir archivo');
+      Alert.alert('', uploadErr.message || t('taskDetail.uploadError'));
       return;
     }
     const { error: rpcErr } = await supabase.rpc('add_task_evidence', { p_task_id: task.id, p_file_path: filePath, p_note: null });
     if (rpcErr) {
       const { data: { user } } = await supabase.auth.getUser();
-      await supabase.from('task_evidence').insert({ task_id: task.id, file_path: filePath, uploaded_by: user?.id, note: null });
+      const { error: insertErr } = await supabase.from('task_evidence').insert({ task_id: task.id, file_path: filePath, uploaded_by: user?.id, note: null });
+      if (insertErr) {
+        Alert.alert('', insertErr.message || t('taskDetail.uploadError'));
+        return;
+      }
     }
-    // Recargar evidencias después de subir
     await loadEvidence(task.id, task.startedAt);
     setShowEvidenceAfterComplete(false);
   };
 
-  const handleUploadEvidence = async () => {
+  const handlePickImageFromGallery = async () => {
     if (!task) return;
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('', t('createTask.photoPermission'));
+      return;
+    }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'] as any,
       quality: 0.85,
@@ -233,6 +276,26 @@ export function TaskDetailSheet({
     const ext = (asset.uri.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
     const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
     const fileName = asset.fileName ?? `image.${ext}`;
+    await uploadEvidenceFile(asset.uri, fileName, contentType);
+  };
+
+  const handleTakePhoto = async () => {
+    if (!task) return;
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('', t('taskDetail.cameraPermission'));
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'] as any,
+      quality: 0.85,
+      allowsEditing: false,
+    });
+    if (result.canceled) return;
+    const asset = result.assets[0];
+    const ext = (asset.uri.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+    const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const fileName = asset.fileName ?? `photo.${ext}`;
     await uploadEvidenceFile(asset.uri, fileName, contentType);
   };
 
@@ -248,6 +311,7 @@ export function TaskDetailSheet({
       await uploadEvidenceFile(asset.uri, asset.name ?? undefined, asset.mimeType ?? undefined);
     } catch (e) {
       console.log('document picker error', e);
+      Alert.alert('', t('taskDetail.uploadError'));
     }
   };
 
@@ -257,7 +321,7 @@ export function TaskDetailSheet({
       Linking.openURL(url);
       return;
     }
-    const { data, error } = await supabase.storage.from('task-evidence').createSignedUrl(ev.file_path, 60 * 10);
+    const { data, error } = await supabase.storage.from(EVIDENCE_BUCKET).createSignedUrl(ev.file_path, 60 * 10);
     if (!error && data?.signedUrl) Linking.openURL(data.signedUrl);
   };
 
@@ -266,15 +330,52 @@ export function TaskDetailSheet({
     onTake(task);
   };
 
+  const getActualMinutes = (): number | undefined => {
+    const raw = actualMinutesInput.trim();
+    if (!raw) return undefined;
+    const mins = parseInt(raw, 10);
+    return (isNaN(mins) || mins < 0) ? undefined : mins;
+  };
+
   const handleCompletePress = () => {
     if (!task) return;
-    const mins = actualMinutesInput.trim() ? parseInt(actualMinutesInput, 10) : undefined;
+    const mins = getActualMinutes();
     if (mins !== undefined && (isNaN(mins) || mins < 0)) {
       Alert.alert('', t('createTask.error'));
       return;
     }
+    Alert.alert(
+      t('taskDetail.completeDialogTitle'),
+      '',
+      [
+        {
+          text: t('taskDetail.completeWithoutEvidence'),
+          onPress: () => {
+            setShowEvidenceAfterComplete(true);
+            onComplete(task, mins);
+            onClose();
+          },
+        },
+        {
+          text: t('taskDetail.completeWithEvidence'),
+          onPress: () => setWorkerAddingEvidenceBeforeComplete(true),
+        },
+        { text: t('taskDetail.cancel'), style: 'cancel' },
+      ]
+    );
+  };
+
+  const handleCompleteAndSendPress = () => {
+    if (!task) return;
+    const mins = getActualMinutes();
+    if (mins !== undefined && (isNaN(mins) || mins < 0)) {
+      Alert.alert('', t('createTask.error'));
+      return;
+    }
+    setWorkerAddingEvidenceBeforeComplete(false);
     setShowEvidenceAfterComplete(true);
     onComplete(task, mins);
+    onClose();
   };
 
   const handleApprovePress = () => {
@@ -304,6 +405,30 @@ export function TaskDetailSheet({
     if (!task) return;
     onTake(task);
   };
+
+  const [creatingNext, setCreatingNext] = useState(false);
+  const handleCreateNextOccurrence = async () => {
+    if (!task) return;
+    setCreatingNext(true);
+    const { data, error } = await supabase.rpc('create_next_recurrence', { p_task_id: task.id });
+    setCreatingNext(false);
+    if (error) {
+      Alert.alert('', error.message || t('createTask.error'));
+      return;
+    }
+    Alert.alert('', t('taskDetail.nextOccurrenceCreated'));
+    onClose();
+  };
+
+  const canCreateNextOccurrence =
+    allowActions &&
+    !!task &&
+    canReview &&
+    task.statusKey === 'approved' &&
+    ((!!task.repeat &&
+      task.repeat !== 'none' &&
+      ['daily', 'weekly', 'monthly'].includes(task.repeat)) ||
+      !!task.repeatRule?.unit);
 
   if (!task) return null;
 
@@ -355,7 +480,7 @@ export function TaskDetailSheet({
                   </View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Text style={labelStyle}>{t('taskDetail.recurrence')}</Text>
-                    <Text style={valueStyle}>{recurrenceLabel(task.repeat ?? null, t)}</Text>
+                    <Text style={valueStyle}>{recurrenceLabel(task.repeat ?? null, task.repeatRule ?? null, t, i18n.language)}</Text>
                   </View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Text style={labelStyle}>{t('taskDetail.planned')}</Text>
@@ -363,20 +488,20 @@ export function TaskDetailSheet({
                   </View>
                   {task.actualMinutes !== null && task.actualMinutes !== undefined && (
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={labelStyle}>Actual</Text>
+                      <Text style={labelStyle}>{t('taskDetail.actual')}</Text>
                       <Text style={valueStyle}>{Math.round((task.actualMinutes / 60) * 2) / 2}h</Text>
                     </View>
                   )}
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={labelStyle}>Status</Text>
+                    <Text style={labelStyle}>{t('taskDetail.statusLabel')}</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       {shouldShowOverdueBadge(task, task.wasLate) && (
                         <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5' }}>
                           <Text style={{ fontSize: 11, color: '#DC2626', fontWeight: '600' }}>{t('task.overdue')}</Text>
                         </View>
                       )}
-                      <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: T.status?.progressBg ?? T.muted }}>
-                        <Text style={{ fontWeight: '700', color: T.foreground }}>{getTaskStatusLabel(task.statusKey, t)}</Text>
+                      <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: statusStyle(task.statusKey).bg, borderWidth: 1, borderColor: statusStyle(task.statusKey).bd }}>
+                        <Text style={{ fontWeight: '700', color: statusStyle(task.statusKey).fg }}>{getTaskStatusLabel(task.statusKey, t)}</Text>
                       </View>
                     </View>
                   </View>
@@ -428,7 +553,7 @@ export function TaskDetailSheet({
                             if (!error) {
                               setChecklist((prev) => prev.map((i) => (i.id === item.id ? { ...i, is_done: newDone } : i)));
                             } else {
-                              Alert.alert('', error.message || 'Error al actualizar checklist');
+                              Alert.alert('', error.message || t('taskDetail.checklistUpdateError'));
                             }
                           } : undefined}
                           disabled={!canToggle}
@@ -561,8 +686,12 @@ export function TaskDetailSheet({
                   <View style={{ marginTop: 10 }}>
                     <Text style={{ fontSize: 13, color: T.mutedFg, marginBottom: 8 }}>{t('taskDetail.evidenceOptional')}</Text>
                     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-                      <Pressable onPress={handleUploadEvidence} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
+                      <Pressable onPress={handleTakePhoto} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
                         <Feather name="camera" size={20} color={T.primary} />
+                        <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.takePhoto')}</Text>
+                      </Pressable>
+                      <Pressable onPress={handlePickImageFromGallery} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
+                        <Feather name="image" size={20} color={T.primary} />
                         <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addEvidence')}</Text>
                       </Pressable>
                       <Pressable onPress={handleUploadFile} style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: T.border, borderRadius: 12 }}>
@@ -570,9 +699,11 @@ export function TaskDetailSheet({
                         <Text style={{ fontWeight: '700', color: T.primary }}>{t('taskDetail.addFile')}</Text>
                       </Pressable>
                     </View>
-                    <Pressable onPress={() => { setShowEvidenceAfterComplete(false); setUserWantsToUploadEvidence(false); onClose(); }} style={{ marginTop: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: T.muted, borderRadius: 12, borderWidth: 1, borderColor: T.border }}>
-                      <Text style={{ fontWeight: '700', color: T.foreground }}>{t('taskDetail.doneWithEvidence')}</Text>
-                    </Pressable>
+                    {showEvidencePrompt && userWantsToUploadEvidence && (
+                      <Pressable onPress={() => { setShowEvidenceAfterComplete(false); setUserWantsToUploadEvidence(false); onClose(); }} style={{ marginTop: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: T.muted, borderRadius: 12, borderWidth: 1, borderColor: T.border }}>
+                        <Text style={{ fontWeight: '700', color: T.foreground }}>{t('taskDetail.doneWithEvidence')}</Text>
+                      </Pressable>
+                    )}
                   </View>
                 )}
               </View>
@@ -612,9 +743,20 @@ export function TaskDetailSheet({
                       style={{ width: 80, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: T.card, borderRadius: 6, borderWidth: 1, borderColor: T.border, fontSize: 14, color: T.foreground }}
                     />
                   </View>
-                  <Pressable onPress={handleCompletePress} style={{ backgroundColor: T.primary, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
-                    <Text style={{ color: T.primaryFg, fontWeight: '800' }}>{t('task.action.complete')}</Text>
-                  </Pressable>
+                  {!workerAddingEvidenceBeforeComplete ? (
+                    <Pressable onPress={handleCompletePress} style={{ backgroundColor: T.primary, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
+                      <Text style={{ color: T.primaryFg, fontWeight: '800' }}>{t('task.action.complete')}</Text>
+                    </Pressable>
+                  ) : (
+                    <View style={{ gap: 10 }}>
+                      <Pressable onPress={handleCompleteAndSendPress} style={{ backgroundColor: T.primary, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
+                        <Text style={{ color: T.primaryFg, fontWeight: '800' }}>{t('taskDetail.completeAndSend')}</Text>
+                      </Pressable>
+                      <Pressable onPress={() => setWorkerAddingEvidenceBeforeComplete(false)} style={{ backgroundColor: T.muted, borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: T.border }}>
+                        <Text style={{ color: T.foreground, fontWeight: '800' }}>{t('taskDetail.cancel')}</Text>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               )}
 
@@ -637,8 +779,23 @@ export function TaskDetailSheet({
                 </View>
               )}
 
+              {/* Admin/Manager: Crear siguiente ocurrencia (tareas recurrentes ya aprobadas) */}
+              {canCreateNextOccurrence && (
+                <Pressable
+                  onPress={handleCreateNextOccurrence}
+                  disabled={creatingNext}
+                  style={{ backgroundColor: T.muted, borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: T.border }}
+                >
+                  {creatingNext ? (
+                    <ActivityIndicator size="small" color={T.primary} />
+                  ) : (
+                    <Text style={{ color: T.foreground, fontWeight: '800' }}>{t('taskDetail.createNextOccurrence')}</Text>
+                  )}
+                </Pressable>
+              )}
+
               {/* Close button when no actions (no mostrar si worker está en flujo "añadir evidencia opcional") */}
-              {!canTake && !canCompleteTask && !canRetry && !canApproveReject && !showEvidenceAfterComplete && (
+              {!canTake && !canCompleteTask && !canRetry && !canApproveReject && !canCreateNextOccurrence && !showEvidenceAfterComplete && (
                 <Pressable onPress={onClose} style={{ backgroundColor: T.muted, borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: T.border }}>
                   <Text style={{ color: T.foreground, fontWeight: '800' }}>{t('task.action.close')}</Text>
                 </Pressable>

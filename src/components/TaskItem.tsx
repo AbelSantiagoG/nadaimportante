@@ -22,14 +22,24 @@ export type UiTask = {
     assigneeName: string;
     /** Descripción (opcional, para detalle) */
     description?: string | null;
-    /** Repetición (opcional, para detalle) */
+    /** Repetición legacy: none | daily | weekly | monthly */
     repeat?: string | null;
-    /** Campos adicionales del nuevo flujo */
+    /** Regla de repetición: intervalo, unidad, días de la semana (0=Lu..6=Do), hasta */
+    repeatRule?: RepeatRule | null;
     actualMinutes?: number | null;
     wasLate?: boolean | null;
     rejectionReason?: string | null;
     startedAt?: string | null;
     completedAt?: string | null;
+};
+
+export type RepeatRule = {
+    interval: number;
+    unit: 'day' | 'week' | 'month' | 'year';
+    /** Solo para unit 'week': 0=Lu, 1=Ma, 2=Mi, 3=Ju, 4=Vi, 5=Sa, 6=Do */
+    weekdays?: number[];
+    /** Fecha fin YYYY-MM-DD */
+    until?: string | null;
 };
 
 function formatDateShortDE(iso: string) {
@@ -57,16 +67,19 @@ function avatarBg(name: string) {
 }
     
     
-function statusStyle(statusKey: TaskStatus) {
+/** Estilo visual por estado: cada estado tiene un color con sentido (open=azul, en curso=ámbar, completada=teal, aprobada=verde, rechazada=rojo) */
+export function statusStyle(statusKey: TaskStatus) {
     switch (statusKey) {
         case 'pending':
             return { bg: T.status.beginBg, fg: T.status.beginFg, bd: T.status.beginBorder };
         case 'in_progress':
             return { bg: T.status.progressBg, fg: T.status.progressFg, bd: T.status.progressBorder };
         case 'completed':
+            return { bg: T.status.completedBg, fg: T.status.completedFg, bd: T.status.completedBorder };
         case 'approved':
-            return { bg: T.status.doneBg, fg: T.status.doneFg, bd: T.status.doneBorder };
+            return { bg: T.status.approvedBg, fg: T.status.approvedFg, bd: T.status.approvedBorder };
         case 'rejected':
+            return { bg: T.status.rejectedBg, fg: T.status.rejectedFg, bd: T.status.rejectedBorder };
         default:
             return { bg: T.muted, fg: T.mutedFg, bd: T.border };
     }

@@ -1,4 +1,6 @@
+import { useContentLayout } from '@/src/hooks/useContentLayout';
 import { T } from '@/src/theme/tokens';
+import { isTaskVisibleInDateRange, isTaskVisibleOnDate } from '@/src/utils/taskHelpers';
 import { Feather } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +38,7 @@ export function DueDateView({
   canToggleCompleted?: boolean;
 }) {
   const { t } = useTranslation();
+  const { isWide, maxContentWidth } = useContentLayout();
   const [search, setSearch] = useState('');
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -55,23 +58,28 @@ export function DueDateView({
 
     const overdue = base.filter((x) => {
       if (x.statusKey === 'completed') return false;
+      if (x.repeatRule) {
+        const start = safeDate(x.dueDate);
+        if (!start || start >= sToday) return false;
+        const yesterday = new Date(sToday);
+        yesterday.setDate(yesterday.getDate() - 1);
+        return isTaskVisibleInDateRange(x, start, yesterday);
+      }
       const d = safeDate(x.dueDate);
-      if (!d) return false; // si no hay fecha válida, no lo metemos en overdue
+      if (!d) return false;
       return d < sToday;
     });
 
     const today = base.filter((x) => {
       if (x.statusKey === 'completed') return false;
-      const d = safeDate(x.dueDate);
-      if (!d) return false;
-      return d >= sToday && d <= eToday;
+      return isTaskVisibleOnDate(x, sToday);
     });
 
     const week = base.filter((x) => {
       if (x.statusKey === 'completed') return false;
-      const d = safeDate(x.dueDate);
-      if (!d) return false;
-      return d > eToday && d <= weekLimit;
+      const tomorrow = new Date(sToday);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      return isTaskVisibleInDateRange(x, tomorrow, weekLimit);
     });
 
     const done = showCompleted ? tasks.filter((x) => x.statusKey === 'completed') : [];
@@ -121,7 +129,8 @@ export function DueDateView({
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: T.background }}>
+    <View style={{ flex: 1, backgroundColor: T.background, alignItems: isWide ? 'center' : 'stretch' }}>
+      <View style={[{ flex: 1, backgroundColor: T.background, width: '100%' }, maxContentWidth != null && { maxWidth: maxContentWidth }]}>
       {/* Search + Toggle */}
       <View style={{ padding: 16, backgroundColor: T.card }}>
         <View
@@ -177,6 +186,7 @@ export function DueDateView({
           </View>
         }
       />
+      </View>
     </View>
   );
 }

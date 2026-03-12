@@ -1,4 +1,6 @@
+import { useContentLayout } from '@/src/hooks/useContentLayout';
 import { T } from '@/src/theme/tokens';
+import { isTaskVisibleInDateRange, isTaskVisibleOnDate } from '@/src/utils/taskHelpers';
 import { Feather } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +26,7 @@ export function TaskList({
     showAssigneeFilter?: boolean;
     }) {
     const { t } = useTranslation();
+    const { isWide, maxContentWidth } = useContentLayout();
     const [search, setSearch] = useState('');
     const [filter, setFilter] = useState<FilterType>('all');
     const [filterProject, setFilterProject] = useState<string | null>(null);
@@ -58,24 +61,33 @@ export function TaskList({
         weekFromNow.setDate(weekFromNow.getDate() + 7);
 
         switch (filter) {
-        case 'overdue':
+        case 'overdue': {
+            const yesterday = new Date(today);
+            yesterday.setDate(yesterday.getDate() - 1);
             result = result.filter((task) => {
+                if (['completed', 'approved'].includes(task.statusKey)) return false;
+                if (task.repeatRule) {
+                    const start = new Date(task.dueDate);
+                    start.setHours(0, 0, 0, 0);
+                    if (start > yesterday) return false;
+                    return isTaskVisibleInDateRange(task, start, yesterday);
+                }
                 const d = new Date(task.dueDate);
                 d.setHours(0, 0, 0, 0);
-                return d < today && ['pending', 'in_progress', 'rejected'].includes(task.statusKey);
+                return d < today;
             });
             break;
+        }
         case 'today':
             result = result.filter((task) => {
-            const d = new Date(task.dueDate);
-            d.setHours(0, 0, 0, 0);
-            return d.getTime() === today.getTime() && !['completed', 'approved'].includes(task.statusKey);
+                if (['completed', 'approved'].includes(task.statusKey)) return false;
+                return isTaskVisibleOnDate(task, today);
             });
             break;
         case 'week':
             result = result.filter((task) => {
-            const d = new Date(task.dueDate);
-            return d >= today && d <= weekFromNow && !['completed', 'approved'].includes(task.statusKey);
+                if (['completed', 'approved'].includes(task.statusKey)) return false;
+                return isTaskVisibleInDateRange(task, today, weekFromNow);
             });
             break;
         }
@@ -120,7 +132,8 @@ export function TaskList({
 );
 
 return (
-        <View style={{ flex: 1, backgroundColor: T.background }}>
+        <View style={{ flex: 1, backgroundColor: T.background, alignItems: isWide ? 'center' : 'stretch' }}>
+        <View style={[{ flex: 1, backgroundColor: T.background, width: '100%' }, maxContentWidth != null && { maxWidth: maxContentWidth }]}>
         {/* Search bar */}
         <View style={{ padding: 16, backgroundColor: T.card }}>
             <View
@@ -295,6 +308,7 @@ return (
                 <Feather name="plus" size={24} color={T.primaryFg} />
             </Pressable>
         )}
+        </View>
         </View>
     );
 }

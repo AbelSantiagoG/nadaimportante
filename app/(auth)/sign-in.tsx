@@ -32,8 +32,6 @@ export default function SignInScreen() {
     const [password, setPassword] = useState('');
 
     const [showPassword, setShowPassword] = useState(false);
-    const [rememberMe, setRememberMe] = useState(false);
-
     const [loading, setLoading] = useState(false);
 
     const canSubmit = useMemo(() => email.trim().length > 0 && password.trim().length > 0, [email, password]);
@@ -143,28 +141,6 @@ export default function SignInScreen() {
                 </Pressable>
                 </View>
 
-                {/* Error spot could go here later */}
-
-                {/* Remember me */}
-                <View style={styles.rowBetween}>
-                <Pressable onPress={() => setRememberMe((v) => !v)} style={styles.row} hitSlop={10}>
-                    <View
-                    style={[
-                        styles.checkbox,
-                        {
-                        borderColor: rememberMe ? T.primary : T.border,
-                        backgroundColor: rememberMe ? T.primary : 'transparent',
-                        },
-                    ]}
-                    >
-                    {rememberMe ? <Feather name="check" size={14} color={T.primaryFg} /> : null}
-                    </View>
-                    <Text style={[styles.remember, { color: T.mutedFg }]}>{t('auth.remember')}</Text>
-                </Pressable>
-
-                {/* (Opcional) aquí podría ir un link de ayuda */}
-                </View>
-
                 {/* Submit */}
                 <Pressable
                 onPress={onSignIn}
@@ -270,24 +246,6 @@ const styles = StyleSheet.create({
         right: 10,
         top: 10,
         padding: 6,
-    },
-    rowBetween: {
-        marginTop: 14,
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    checkbox: {
-        width: 20,
-        height: 20,
-        borderRadius: 6,
-        borderWidth: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    remember: {
-        fontSize: 13,
     },
     btn: {
         marginTop: 16,
